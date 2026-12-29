@@ -7,6 +7,7 @@ import scala.compiletime.{constValue, summonInline}
 import scala.compiletime.ops.any.ToString
 import scala.compiletime.ops.boolean
 import scala.util.NotGiven
+import io.github.iltotore.iron.RuntimeConstraint
 
 /**
  * Constraints working for any type (e.g [[any.StrictEqual]]) and constraint operators (e.g [[any.Not]]...).
@@ -119,6 +120,9 @@ object any:
 
     inline given [A, C, Impl <: Constraint[A, C], V <: String](using inline constraint: Impl): DescribedAsConstraint[A, C, Impl, V] =
       new DescribedAsConstraint
+
+    inline given [A, C, V <: String](using inline constraint: RuntimeConstraint[A, C]): RuntimeConstraint[A, DescribedAs[C, V]] =
+      RuntimeConstraint(constraint.test, constValue[V])
 
     /**
      * A described constraint C1 implies C1.

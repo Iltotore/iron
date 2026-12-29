@@ -4,6 +4,7 @@ import io.github.iltotore.iron.{Constraint, Implication, ==>}
 import io.github.iltotore.iron.internal.*
 import io.github.iltotore.iron.internal.Validation.{Valid, Invalid}
 import scala.quoted.*
+import io.github.iltotore.iron.RuntimeConstraint
 
 /**
  * Internal macros for union types
@@ -100,8 +101,46 @@ object union:
       case Valid(value) => '{ "(" + $value + ")" }
       case Invalid(errors) =>
         val missingTypes = errors.map(tpe => s"- ${tpe.show}").mkString("\n")
-        compileTimeError(s"""|Missing given instances of Constraint[${aTpe.show}, ...] in union for types:
-                             |$missingTypes""".stripMargin)
+        compileTimeError(s"""Missing given instances of Constraint[${aTpe.show}, ...] in union for types:
+                            |$missingTypes""".stripMargin)
+
+  transparent inline def unionRuntimeConstraint[A, C]: RuntimeConstraint[A, C] = ${ unionRuntimeConstraintImpl[A, C] }
+
+  private def unionRuntimeConstraintImpl[A, C](using Quotes, Type[A], Type[C]): Expr[RuntimeConstraint[A, C]] =
+
+    import quotes.reflect.*
+
+    val aTpe = TypeRepr.of[A]
+
+    val constraintTpe = TypeRepr.of[RuntimeConstraint]
+
+    def rec(tpe: TypeRepr): Validation[TypeRepr, Expr[List[RuntimeConstraint[A, ?]]]] =
+      tpe.dealias match
+        case OrType(left, right) =>
+          rec(left)
+            .accumulate(rec(right))
+            .map((leftResult, rightResult) => '{ $leftResult ++ $rightResult })
+
+        case t =>
+          val implTpe = constraintTpe.appliedTo(List(aTpe, t))
+
+          Implicits.search(implTpe) match
+            case iss: ImplicitSearchSuccess => Valid('{List(${iss.tree.asExprOf[RuntimeConstraint[A, ?]]})})
+            case isf: ImplicitSearchFailure => Invalid(List(t))
+
+    rec(TypeRepr.of[C]) match
+      case Valid(constraints) => '{
+        val allConstraints = $constraints
+        val message = allConstraints.map(_.message).mkString(" | ")
+        RuntimeConstraint(
+          _test = value => allConstraints.exists(_.test(value)),
+          message = message
+        )
+      }
+      case Invalid(errors) =>
+        val missingTypes = errors.map(tpe => s"- ${tpe.show}").mkString("\n")
+        compileTimeError(s"""Missing given instances of Constraint[${aTpe.show}, ...] in union for types:
+                            |$missingTypes""".stripMargin)
 
   /**
    * [[Implication]] for union type.
